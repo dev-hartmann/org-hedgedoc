@@ -1,0 +1,31 @@
+# Byte-compiled / native-compiled Emacs Lisp
+*.elc
+*.eln
+*-autoloads.el
+*-pkg.el
+eln-cache/
+
+# Emacs editor files
+*~
+\#*\#
+.\#*
+flycheck_*.el
+.dir-locals-2.el
+
+# Org export output
+*.md
+!README.md
+*.html
+*.tex
+
+# Package tooling (Cask / Eask / Eldev)
+.cask/
+.eask/
+.eldev/
+dist/
+
+# Local secrets for docker-compose (POSTGRES_PASSWORD etc.)
+.env
+
+# macOS
+.DS_Store

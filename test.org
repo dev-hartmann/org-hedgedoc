@@ -1,0 +1,174 @@
+#+TITLE: org-hedgedoc Test: Grüße, "Quotes" & \Backslash
+#+AUTHOR: Ben Hartmann
+
+Manual test document for =org-hedgedoc-publish=.
+
+- =M-x org-hedgedoc-publish= publishes the whole file.  The HedgeDoc note
+  title must be exactly: org-hedgedoc Test: Grüße, "Quotes" & \Backslash
+- =C-u M-x org-hedgedoc-publish= with point inside [[*Subtree Publish Target]]
+  publishes only that subtree, titled "Subtree Publish Target".
+
+* Text Formatting
+Plain paragraph with *bold*, /italic/, _underline_, +strikethrough+,
+=verbatim= and ~inline code~.
+
+Unicode: äöü ß é ñ — en–dash, “curly quotes”, emoji 🚀, CJK 日本語,
+arrows → ←, math symbols ≤ ≥ ≠ ∞.
+
+Characters Markdown treats specially: 5 * 3 = 15, snake_case_name,
+#not-a-heading, <angle brackets>, [square brackets], back`tick.
+
+A line ending with a forced break\\
+and the next line.
+
+* Headings
+** Level 2
+*** Level 3
+**** Level 4 (may export as a list, depending on org-export-headline-levels)
+** TODO Heading with TODO keyword                                  :tag1:tag2:
+** DONE [#A] Done heading with priority
+
+* Lists
+** Unordered
+- First item
+- Second item
+  - Nested item
+    - Deeply nested item
+- Third item
+
+** Ordered
+1. One
+2. Two
+   1. Two point one
+3. Three
+
+** Checkboxes
+- [ ] Open task
+- [X] Finished task
+- [-] Partially finished task
+  - [X] Done sub-task
+  - [ ] Open sub-task
+
+** Description List
+- Term :: Definition of the term.
+- HedgeDoc :: Collaborative Markdown editor.
+
+* Tables
+| Name         | Language   | Score |
+|--------------+------------+-------|
+| Alice        | Emacs Lisp |    42 |
+| Bob          | Rust       |  3.14 |
+| Ümlaut       | Grüße      |     0 |
+| Pipe \vert{} | escaped    |     1 |
+
+* Code
+Emacs Lisp:
+
+#+begin_src emacs-lisp
+(defun hello (name)
+  "Greet NAME."
+  (message "Hello, %s!" name))
+#+end_src
+
+Shell:
+
+#+begin_src sh
+docker compose up -d
+curl -s http://localhost:3000/status
+#+end_src
+
+Rust:
+
+#+begin_src rust
+fn main() {
+    println!("Hello, HedgeDoc! 🚀");
+}
+#+end_src
+
+Example block (no language):
+
+#+begin_example
+Preformatted text
+    keeps its    spacing.
+#+end_example
+
+Fixed-width lines:
+: fixed-width line one
+: fixed-width line two
+
+* Blocks
+#+begin_quote
+A quote block.  It should render as a Markdown blockquote.
+#+end_quote
+
+#+begin_center
+Centered text (Markdown has no centering, so expect plain text).
+#+end_center
+
+#+begin_verse
+Verse block,
+  line breaks
+    preserved.
+#+end_verse
+
+-----
+
+Text after a horizontal rule.
+
+* Links
+- External: [[https://hedgedoc.org][HedgeDoc website]]
+- Bare URL: https://orgmode.org
+- Internal heading link: [[*Tables][jump to Tables]]
+- Custom ID link: [[#custom-target][jump to Custom Target]]
+- Mail: [[mailto:someone@example.com][someone@example.com]]
+
+* Custom Target
+:PROPERTIES:
+:CUSTOM_ID: custom-target
+:END:
+This heading has a =CUSTOM_ID= property; the drawer itself should not appear
+in the note.
+
+* Footnote References
+A sentence with a footnote[fn:1] and an inline footnote[fn:: Inline footnote
+text.].
+
+* Math
+Inline math: $E = mc^2$ and \(a^2 + b^2 = c^2\).
+
+Display math:
+
+\begin{equation}
+\int_0^\infty e^{-x^2}\,dx = \frac{\sqrt{\pi}}{2}
+\end{equation}
+
+* Comments and Excluded Content
+# This comment line must NOT appear in the note.
+
+#+begin_comment
+This comment block must NOT appear in the note.
+#+end_comment
+
+** COMMENT This commented-out heading must NOT appear
+Hidden text.
+
+** Excluded heading                                                :noexport:
+This subtree must NOT appear (noexport tag).
+
+* Subtree Publish Target
+Put point here and run =C-u M-x org-hedgedoc-publish=.
+
+The resulting note must:
+1. Be titled "Subtree Publish Target".
+2. Contain only this section and its children.
+
+** Child Heading
+Child content with *formatting* and a table:
+
+| Key | Value |
+|-----+-------|
+| a   |     1 |
+| b   |     2 |
+
+* Footnotes
+[fn:1] The footnote definition.
