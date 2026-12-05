@@ -24,6 +24,9 @@ flycheck_*.el
 .eldev/
 dist/
 
+# Test dependencies installed by test/test-helper.el
+.deps/
+
 # Local secrets for docker-compose (POSTGRES_PASSWORD etc.)
 .env
 

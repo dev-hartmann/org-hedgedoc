@@ -1,8 +1,8 @@
 ;;; org-hedgedoc.el --- Publish Org files to HedgeDoc -*- lexical-binding: t; -*-
 
 ;; Author: Ben Hartmann
-;; Version: 0.2.0
-;; Package-Requires: ((emacs "26.1") (org "9.4") (ox-gfm "1.0"))
+;; Version: 0.3.0
+;; Package-Requires: ((emacs "27.2") (org "9.4") (ox-gfm "1.0"))
 ;; Keywords: outlines, hypermedia
 
 ;;; Commentary:
@@ -22,6 +22,7 @@
 (require 'subr-x)
 (require 'url)
 (require 'url-http)
+(require 'url-parse)
 
 (defgroup org-hedgedoc nil
   "Publish Org files to HedgeDoc."
@@ -37,6 +38,13 @@
   "When non-nil, open the new note in a browser after publishing."
   :type 'boolean
   :group 'org-hedgedoc)
+
+(defcustom org-hedgedoc-timeout 30
+  "Seconds to wait for HedgeDoc before giving up, or nil to wait forever."
+  :type '(choice (number :tag "Seconds") (const :tag "No timeout" nil))
+  :group 'org-hedgedoc)
+
+;;;; Building the note
 
 (defun org-hedgedoc--endpoint ()
   "Return the fully-qualified /new endpoint."
@@ -70,29 +78,85 @@ The title, if any, is prepended as YAML front matter."
                 body)
       body)))
 
-(defun org-hedgedoc--handle-response (status done)
-  "Handle the HTTP response to the /new POST.
-STATUS is the plist passed to `url-retrieve' callbacks.  HedgeDoc answers
-with a 302 to the new note; `url-http' follows it as a GET and records
-the target under :redirect.  DONE is a one-element list used to ignore
-repeated calls, which `url-http' makes on some connection failures."
+;;;; Talking to HedgeDoc
+
+(defun org-hedgedoc--note-url-p (url)
+  "Return non-nil if URL points to a note rather than the start page.
+HedgeDoc sends users who may not create notes back to its start page."
+  (let ((path (car (url-path-and-query (url-generic-parse-url url)))))
+    (not (member path '(nil "" "/")))))
+
+(defun org-hedgedoc--parse-status (status)
+  "Turn the `url-retrieve' callback STATUS into a result.
+Return (ok . NOTE-URL) or (error . MESSAGE).  HedgeDoc answers a
+successful POST with a 302 to the new note; `url-http' follows it as
+a GET and records the target under :redirect."
   (let ((note-url (plist-get status :redirect))
-        (err (plist-get status :error))
-        (already (car done)))
-    (setcar done t)
-    (when (buffer-live-p (current-buffer))
-      (kill-buffer (current-buffer)))
+        (err (plist-get status :error)))
     (cond
-     (already nil)
      (err
-      (message "HedgeDoc publish failed: %S" err))
+      (cons 'error (format "%S" err)))
      ((null note-url)
-      (message "HedgeDoc publish failed: no redirect to a new note"))
+      (cons 'error "the server did not redirect to a new note"))
+     ((not (org-hedgedoc--note-url-p note-url))
+      (cons 'error
+            (format "redirected to %s instead of a note \
+(does the server allow anonymous notes?)"
+                    note-url)))
      (t
-      (kill-new note-url)
-      (message "Published to %s (copied to kill ring)" note-url)
-      (when org-hedgedoc-open-after-publish
-        (browse-url note-url))))))
+      (cons 'ok note-url)))))
+
+(defun org-hedgedoc--post (markdown callback)
+  "POST MARKDOWN to HedgeDoc's /new endpoint asynchronously.
+Call CALLBACK exactly once with (ok . NOTE-URL) or (error . MESSAGE),
+in the form `org-hedgedoc--parse-status' uses.  Give up after
+`org-hedgedoc-timeout' seconds.  Return the request's buffer."
+  (let* ((done nil)
+         (timer nil)
+         (buffer nil)
+         (finish (lambda (result)
+                   (unless done
+                     (setq done t)
+                     (when timer (cancel-timer timer))
+                     (funcall callback result)))))
+    (let ((url-request-method "POST")
+          (url-request-extra-headers
+           '(("Content-Type" . "text/markdown; charset=utf-8")))
+          (url-request-data (encode-coding-string markdown 'utf-8)))
+      (setq buffer
+            (url-retrieve
+             (org-hedgedoc--endpoint)
+             (lambda (status)
+               (let ((response-buffer (current-buffer)))
+                 (funcall finish (org-hedgedoc--parse-status status))
+                 (when (buffer-live-p response-buffer)
+                   (kill-buffer response-buffer))))
+             nil t)))
+    (when (and org-hedgedoc-timeout (not done))
+      (let ((seconds org-hedgedoc-timeout))
+        (setq timer
+              (run-at-time
+               seconds nil
+               (lambda ()
+                 (funcall finish
+                          (cons 'error (format "no response after %s seconds"
+                                               seconds)))
+                 (when (buffer-live-p buffer)
+                   (let ((proc (get-buffer-process buffer)))
+                     (when proc (delete-process proc)))
+                   (kill-buffer buffer)))))))
+    buffer))
+
+(defun org-hedgedoc--report (result)
+  "Tell the user about RESULT, a value of `org-hedgedoc--parse-status'."
+  (pcase result
+    (`(ok . ,note-url)
+     (kill-new note-url)
+     (message "Published to %s (copied to kill ring)" note-url)
+     (when org-hedgedoc-open-after-publish
+       (browse-url note-url)))
+    (`(error . ,reason)
+     (message "HedgeDoc publish failed: %s" reason))))
 
 ;;;###autoload
 (defun org-hedgedoc-publish (&optional subtreep)
@@ -103,15 +167,9 @@ ring and, if `org-hedgedoc-open-after-publish' is non-nil, opened."
   (interactive "P")
   (unless (derived-mode-p 'org-mode)
     (user-error "Not in an Org-mode buffer"))
-  (let ((url-request-method "POST")
-        (url-request-extra-headers
-         '(("Content-Type" . "text/markdown; charset=utf-8")))
-        (url-request-data
-         (encode-coding-string (org-hedgedoc--markdown (and subtreep t))
-                               'utf-8)))
-    (url-retrieve (org-hedgedoc--endpoint)
-                  #'org-hedgedoc--handle-response (list (list nil)) t)
-    (message "Publishing to HedgeDoc...")))
+  (let ((markdown (org-hedgedoc--markdown (and subtreep t))))
+    (message "Publishing to HedgeDoc...")
+    (org-hedgedoc--post markdown #'org-hedgedoc--report)))
 
 (provide 'org-hedgedoc)
 ;;; org-hedgedoc.el ends here

@@ -1,0 +1,152 @@
+# org-hedgedoc
+
+Publish Org files to [HedgeDoc](https://hedgedoc.org) from Emacs.
+
+`M-x org-hedgedoc-publish` exports the current Org buffer to GitHub Flavored
+Markdown and creates a new note from it on your HedgeDoc instance. The note's
+URL is copied to the kill ring and opened in your browser.
+
+- Publishes the whole buffer, or just the subtree at point (`C-u`).
+- Uses the Org `#+TITLE` (or the subtree's heading) as the note title.
+- No external tools: it uses Emacs's built-in `url.el`, not curl.
+- Clear errors for HTTP failures, timeouts and servers that don't allow
+  anonymous notes.
+
+## Requirements
+
+- Emacs 27.2 or newer
+- Org 9.4 or newer (bundled with Emacs 27.2+)
+- [ox-gfm](https://github.com/larstvei/ox-gfm)
+- A HedgeDoc 1.x instance that allows anonymous note creation
+  (`CMD_ALLOW_ANONYMOUS=true`, the default)
+
+## Installation
+
+### straight.el / use-package, from a local checkout
+
+```elisp
+(use-package ox-gfm
+  :after org)
+
+(use-package org-hedgedoc
+  :straight (org-hedgedoc :type nil
+                          :local-repo "~/projects/org-hedgedoc")
+  :after (org ox-gfm)
+  :commands (org-hedgedoc-publish)
+  :custom
+  (org-hedgedoc-base-url "http://localhost:3000"))
+```
+
+After pulling changes, run `M-x straight-rebuild-package RET org-hedgedoc`.
+
+### Manually
+
+Install `ox-gfm`, put `org-hedgedoc.el` on your `load-path`, and add:
+
+```elisp
+(require 'org-hedgedoc)
+(setq org-hedgedoc-base-url "https://hedgedoc.example.com")
+```
+
+## Usage
+
+| Command                          | What it does                                      |
+|----------------------------------|---------------------------------------------------|
+| `M-x org-hedgedoc-publish`       | Publish the whole buffer as a new note.           |
+| `C-u M-x org-hedgedoc-publish`   | Publish only the subtree at point.                |
+
+The note title comes from:
+
+- **Whole buffer:** the `#+TITLE` keyword. Without one, HedgeDoc uses the first
+  heading.
+- **Subtree:** the subtree's heading, without TODO keyword, priority or tags.
+
+The title is sent as YAML front matter (`title: "..."`), which HedgeDoc reads as
+the note title.
+
+Bind it to a key if you use it often:
+
+```elisp
+(with-eval-after-load 'org
+  (define-key org-mode-map (kbd "C-c h") #'org-hedgedoc-publish))
+```
+
+## Configuration
+
+| Variable                          | Default                   | Meaning                                         |
+|-----------------------------------|---------------------------|-------------------------------------------------|
+| `org-hedgedoc-base-url`           | `"http://localhost:3000"` | Base URL of the HedgeDoc instance.              |
+| `org-hedgedoc-open-after-publish` | `t`                       | Open the new note in a browser after publishing.|
+| `org-hedgedoc-timeout`            | `30`                      | Seconds to wait for HedgeDoc; `nil` waits forever. |
+
+### Export options
+
+The Markdown comes from ox-gfm, so the usual Org export options apply. These are
+useful for HedgeDoc notes:
+
+```org
+#+OPTIONS: toc:nil ^:{} H:4
+```
+
+- `toc:nil` leaves out the table of contents (HedgeDoc has its own `[TOC]`).
+- `^:{}` stops `snake_case` from turning into subscripts.
+- `H:4` exports four heading levels as headings instead of list items.
+
+## Limitations
+
+- **Every publish creates a new note.** HedgeDoc 1.x has no API to update an
+  existing note.
+- **Local images are not uploaded.** Links like `[[file:image.png]]` point to a
+  path on your disk; use images that are already online.
+- **Anonymous note creation must be allowed.** If the server requires a login,
+  HedgeDoc redirects to its start page and org-hedgedoc reports
+  "does the server allow anonymous notes?".
+- Some Org constructs have no Markdown equivalent and are exported as HTML
+  (center and verse blocks, footnotes) or as plain text (TODO keywords, tags).
+
+## How it works
+
+`org-hedgedoc-publish` POSTs the Markdown to `<base-url>/new` with
+`Content-Type: text/markdown; charset=utf-8`. HedgeDoc answers with a
+`302 Found` to the new note. `url.el` follows the redirect, and its final
+address is the note URL. A redirect to the start page (`/`) means the note
+was not created.
+
+## Local HedgeDoc for testing
+
+The repository includes a `docker-compose.yaml` with HedgeDoc 1.10 and Postgres:
+
+```sh
+docker compose up -d        # HedgeDoc on http://localhost:3000
+docker compose down         # stop it (data stays in Docker volumes)
+```
+
+The database password defaults to `password`. To change it, put
+`POSTGRES_PASSWORD=...` in a `.env` file next to `docker-compose.yaml` before the
+first start. This setup is meant for local use, not for hosting.
+
+## Development
+
+```sh
+make test               # unit + integration tests (no network or Docker needed)
+make test-unit          # unit tests only
+make test-integration   # full publish flow against a mock HTTP server in Emacs
+make test-live          # against a real HedgeDoc (default http://localhost:3000)
+make compile            # byte-compile, warnings are errors
+make lint               # package-lint and checkdoc
+make clean              # remove .deps/ and compiled files
+```
+
+On first run, the test helper installs `ox-gfm` (and `package-lint` for
+`make lint`) from MELPA into `.deps/`. To use packages you already have
+instead, pass their directories:
+
+```sh
+make test EXTRA_LOAD_PATH="-L ~/.emacs.d/straight/build/ox-gfm"
+```
+
+`make test-live` creates real notes on the target server. Point it elsewhere
+with `ORG_HEDGEDOC_LIVE_URL=https://hedgedoc.example.com make test-live`.
+
+`test.org` is a manual test document covering most Org constructs; publish it
+and check the result in HedgeDoc.
