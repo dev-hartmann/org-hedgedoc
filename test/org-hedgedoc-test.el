@@ -445,8 +445,10 @@ With SUBTREE-SEARCH, save it on the subtree containing that text."
 
 (ert-deftest org-hedgedoc-test-save-url-subtree ()
   (let ((saved (org-hedgedoc-test--after-save "* A\nbody\n* B\n" "body")))
+    ;; Org < 9.5 indents the drawer (`org-adapt-indentation').
     (should (string-match-p
-             "\\`\\* A\n:PROPERTIES:\n:HEDGEDOC_URL: +http://h/new\n:END:\nbody\n\\* B\n\\'"
+             (concat "\\`\\* A\n *:PROPERTIES:\n *:HEDGEDOC_URL: +http://h/new\n"
+                     " *:END:\nbody\n\\* B\n\\'")
              saved)))
   ;; An existing property is replaced, not duplicated.
   (let ((saved (org-hedgedoc-test--after-save
