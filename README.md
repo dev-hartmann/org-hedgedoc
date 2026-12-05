@@ -24,6 +24,34 @@ URL is copied to the kill ring and opened in your browser.
 
 ## Installation
 
+All methods need `ox-gfm`; package.el and straight.el install it for you.
+
+### package-vc (Emacs 29+)
+
+```elisp
+(package-vc-install "https://github.com/dev-hartmann/org-hedgedoc")
+```
+
+Or with `use-package` on Emacs 30+:
+
+```elisp
+(use-package org-hedgedoc
+  :vc (:url "https://github.com/dev-hartmann/org-hedgedoc" :rev :newest)
+  :commands (org-hedgedoc-publish)
+  :custom
+  (org-hedgedoc-base-url "https://hedgedoc.example.com"))
+```
+
+### straight.el
+
+```elisp
+(use-package org-hedgedoc
+  :straight (org-hedgedoc :host github :repo "dev-hartmann/org-hedgedoc")
+  :commands (org-hedgedoc-publish)
+  :custom
+  (org-hedgedoc-base-url "https://hedgedoc.example.com"))
+```
+
 ### straight.el / use-package, from a local checkout
 
 ```elisp
