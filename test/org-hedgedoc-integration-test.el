@@ -295,10 +295,10 @@ Again: [[./one.png]]
                (cdr (assoc "content-type" (plist-get (car uploads) :headers)))))
       (should (string-match-p "name=\"image\"; filename=\"one.png\""
                               (plist-get (car uploads) :body)))
-      (should (string-search org-hedgedoc-test-png
-                             (plist-get (car uploads) :body)))
-      (should (string-search (concat org-hedgedoc-test-png "\0")
-                             (plist-get (cadr uploads) :body)))
+      (should (string-match-p (regexp-quote org-hedgedoc-test-png)
+                              (plist-get (car uploads) :body)))
+      (should (string-match-p (regexp-quote (concat org-hedgedoc-test-png "\0"))
+                              (plist-get (cadr uploads) :body)))
       (should (string-match-p
                (regexp-quote (format "First: ![img](http://%s/uploads/image-0.png)" host))
                body))
