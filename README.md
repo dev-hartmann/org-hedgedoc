@@ -1,5 +1,7 @@
 # org-hedgedoc
 
+[![CI](https://github.com/dev-hartmann/org-hedgedoc/actions/workflows/ci.yml/badge.svg)](https://github.com/dev-hartmann/org-hedgedoc/actions/workflows/ci.yml)
+
 Publish Org files to [HedgeDoc](https://hedgedoc.org) from Emacs.
 
 `M-x org-hedgedoc-publish` exports the current Org buffer to GitHub Flavored
@@ -147,6 +149,11 @@ make test EXTRA_LOAD_PATH="-L ~/.emacs.d/straight/build/ox-gfm"
 
 `make test-live` creates real notes on the target server. Point it elsewhere
 with `ORG_HEDGEDOC_LIVE_URL=https://hedgedoc.example.com make test-live`.
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `make compile test` on
+Emacs 27.2, 28.2, 29.4, 30.2 and 31.1 (plus a development snapshot that is
+allowed to fail), `make lint`, and `make test-live` against HedgeDoc started
+from `docker-compose.yaml`.
 
 `test.org` is a manual test document covering most Org constructs; publish it
 and check the result in HedgeDoc.
