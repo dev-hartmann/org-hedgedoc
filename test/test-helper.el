@@ -54,5 +54,32 @@
 
 (add-to-list 'load-path org-hedgedoc-test-root)
 
+;;;; Fixtures
+
+(defconst org-hedgedoc-test-png
+  (base64-decode-string
+   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+  "A valid 1x1 PNG image, as a unibyte string.")
+
+(defmacro org-hedgedoc-test-with-dir (files &rest body)
+  "Run BODY with `default-directory' set to a new temporary directory.
+FILES is an alist of (NAME . CONTENT) written there first, as raw bytes.
+The directory is deleted afterwards."
+  (declare (indent 1) (debug t))
+  (let ((dir (make-symbol "dir")))
+    `(let* ((,dir (file-name-as-directory (make-temp-file "org-hedgedoc-test" t)))
+            (default-directory ,dir))
+       (unwind-protect
+           (progn
+             (dolist (file ,files)
+               (let ((coding-system-for-write 'binary))
+                 (make-directory (file-name-directory
+                                  (expand-file-name (car file) ,dir))
+                                 t)
+                 (write-region (cdr file) nil (expand-file-name (car file) ,dir)
+                               nil 'silent)))
+             ,@body)
+         (delete-directory ,dir t)))))
+
 (provide 'test-helper)
 ;;; test-helper.el ends here

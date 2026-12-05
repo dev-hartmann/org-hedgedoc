@@ -77,10 +77,22 @@ string, or nil to never answer."
   "Return the base URL of the mock SERVER."
   (format "http://127.0.0.1:%d" (process-contact server :service)))
 
+(defvar org-hedgedoc-test--upload-count 0
+  "Number of images the mock server has accepted.")
+
 (defun org-hedgedoc-test--hedgedoc-handler (request)
-  "Answer REQUEST like a HedgeDoc that allows anonymous notes."
-  (pcase (plist-get request :method)
-    ("POST" (org-hedgedoc-test--response "302 Found" '(("Location" . "/abc123"))))
+  "Answer REQUEST like a HedgeDoc that allows anonymous notes.
+Uploaded images get the links /uploads/image-0.png, /uploads/image-1.png, ..."
+  (pcase (list (plist-get request :method) (plist-get request :path))
+    (`("POST" "/uploadimage")
+     (prog1 (org-hedgedoc-test--response
+             "200 OK" '(("Content-Type" . "application/json"))
+             (format "{\"link\":\"http://%s/uploads/image-%d.png\"}"
+                     (cdr (assoc "host" (plist-get request :headers)))
+                     org-hedgedoc-test--upload-count))
+       (cl-incf org-hedgedoc-test--upload-count)))
+    (`("POST" ,_)
+     (org-hedgedoc-test--response "302 Found" '(("Location" . "/abc123"))))
     (_ (org-hedgedoc-test--response "200 OK" nil "note page"))))
 
 (defvar org-hedgedoc-test--results nil
@@ -113,6 +125,7 @@ kill ring starts empty."
             (org-hedgedoc-timeout 5)
             (url-show-status nil)
             (kill-ring nil)
+            (org-hedgedoc-test--upload-count 0)
             (org-hedgedoc-test--results nil))
        (advice-add 'org-hedgedoc--report :before #'org-hedgedoc-test--record)
        (unwind-protect (progn ,@body)
@@ -132,9 +145,37 @@ Child body.
   "Org document published by the integration tests.")
 
 (defun org-hedgedoc-test--last-post ()
-  "Return the newest POST the mock server received."
-  (cl-find "POST" org-hedgedoc-test--requests
-           :key (lambda (r) (plist-get r :method)) :test #'equal))
+  "Return the newest note POST the mock server received."
+  (cl-find-if (lambda (r) (and (equal (plist-get r :method) "POST")
+                               (equal (plist-get r :path) "/new")))
+              org-hedgedoc-test--requests))
+
+(defun org-hedgedoc-test--uploads ()
+  "Return the image upload requests the mock server received, oldest first."
+  (reverse (cl-remove-if-not
+            (lambda (r) (equal (plist-get r :path) "/uploadimage"))
+            org-hedgedoc-test--requests)))
+
+(defun org-hedgedoc-test--request-summary ()
+  "Return (METHOD PATH) for each request received, oldest first."
+  (mapcar (lambda (r) (list (plist-get r :method) (plist-get r :path)))
+          (reverse org-hedgedoc-test--requests)))
+
+(defmacro org-hedgedoc-test-with-image-file (content &rest body)
+  "Run BODY in an Org buffer visiting a file with CONTENT.
+Its directory also holds one.png and two.png, which differ."
+  (declare (indent 1) (debug t))
+  `(org-hedgedoc-test-with-dir
+       (list (cons "one.png" org-hedgedoc-test-png)
+             (cons "two.png" (concat org-hedgedoc-test-png "\0")))
+     (with-current-buffer (find-file-noselect "doc.org")
+       (unwind-protect
+           (progn
+             (insert ,content)
+             (goto-char (point-min))
+             ,@body)
+         (set-buffer-modified-p nil)
+         (kill-buffer)))))
 
 ;;;; Tests
 
@@ -225,6 +266,110 @@ Child body.
       (let ((result (org-hedgedoc-test--wait-for-result)))
         (should (eq (car result) 'error))
         (should (= 1 (length org-hedgedoc-test--results)))))))
+
+;;;; Images
+
+(ert-deftest org-hedgedoc-integration-publish-with-images ()
+  (org-hedgedoc-test-with-server #'org-hedgedoc-test--hedgedoc-handler
+    (org-hedgedoc-test-with-image-file
+        "#+TITLE: Images
+#+OPTIONS: toc:nil
+First: [[file:one.png]]
+Second: [[file:two.png][Two]]
+Again: [[./one.png]]
+"
+      (org-hedgedoc-publish)
+      (org-hedgedoc-test--wait-for-result))
+    (let* ((result (org-hedgedoc-test--wait-for-result))
+           (host (substring org-hedgedoc-base-url (length "http://")))
+           (uploads (org-hedgedoc-test--uploads))
+           (body (decode-coding-string
+                  (plist-get (org-hedgedoc-test--last-post) :body) 'utf-8)))
+      (should (eq (car result) 'ok))
+      ;; Each file is uploaded once, in document order, before the note.
+      (should (equal (org-hedgedoc-test--request-summary)
+                     '(("POST" "/uploadimage") ("POST" "/uploadimage")
+                       ("POST" "/new") ("GET" "/abc123"))))
+      (should (string-prefix-p
+               "multipart/form-data; boundary="
+               (cdr (assoc "content-type" (plist-get (car uploads) :headers)))))
+      (should (string-match-p "name=\"image\"; filename=\"one.png\""
+                              (plist-get (car uploads) :body)))
+      (should (string-search org-hedgedoc-test-png
+                             (plist-get (car uploads) :body)))
+      (should (string-search (concat org-hedgedoc-test-png "\0")
+                             (plist-get (cadr uploads) :body)))
+      (should (string-match-p
+               (regexp-quote (format "First: ![img](http://%s/uploads/image-0.png)" host))
+               body))
+      (should (string-match-p
+               (regexp-quote (format "Second: [Two](http://%s/uploads/image-1.png)" host))
+               body))
+      (should (string-match-p
+               (regexp-quote (format "Again: ![img](http://%s/uploads/image-0.png)" host))
+               body))
+      (should-not (string-match-p "org-hedgedoc-image-" body)))))
+
+(ert-deftest org-hedgedoc-integration-failed-upload-creates-no-note ()
+  (org-hedgedoc-test-with-server
+      (lambda (request)
+        (if (equal (plist-get request :path) "/uploadimage")
+            (org-hedgedoc-test--response "400 Bad Request" nil "bad")
+          (org-hedgedoc-test--hedgedoc-handler request)))
+    (org-hedgedoc-test-with-image-file "[[file:one.png]]\n[[file:two.png]]\n"
+      (org-hedgedoc-publish)
+      (org-hedgedoc-test--wait-for-result))
+    (let ((result (org-hedgedoc-test--wait-for-result)))
+      (should (eq (car result) 'error))
+      (should (string-match-p "uploading .*one\\.png failed: .*400" (cdr result)))
+      (should (= 1 (length org-hedgedoc-test--results)))
+      ;; It stopped after the first failure and never created a note.
+      (should (equal (org-hedgedoc-test--request-summary)
+                     '(("POST" "/uploadimage"))))
+      (should-not kill-ring))))
+
+(ert-deftest org-hedgedoc-integration-upload-timeout ()
+  (org-hedgedoc-test-with-server
+      (lambda (request)
+        (unless (equal (plist-get request :path) "/uploadimage")
+          (org-hedgedoc-test--hedgedoc-handler request)))
+    (let ((org-hedgedoc-timeout 0.5))
+      (org-hedgedoc-test-with-image-file "[[file:one.png]]\n"
+        (org-hedgedoc-publish)
+        (org-hedgedoc-test--wait-for-result 3)))
+    (let ((result (org-hedgedoc-test--wait-for-result 3)))
+      (should (eq (car result) 'error))
+      (should (string-match-p "one\\.png failed: no response after 0.5 seconds"
+                              (cdr result)))
+      (should-not (org-hedgedoc-test--last-post)))))
+
+(ert-deftest org-hedgedoc-integration-no-images-no-uploads ()
+  (org-hedgedoc-test-with-server #'org-hedgedoc-test--hedgedoc-handler
+    (org-hedgedoc-test-with-image-file "[[file:one.png]]\n"
+      (let ((org-hedgedoc-upload-images nil))
+        (org-hedgedoc-publish)
+        (org-hedgedoc-test--wait-for-result)))
+    (should (eq 'ok (car (org-hedgedoc-test--wait-for-result))))
+    (should-not (org-hedgedoc-test--uploads))))
+
+;; An image that disappears between export and upload.
+(ert-deftest org-hedgedoc-integration-image-removed-before-upload ()
+  (org-hedgedoc-test-with-server #'org-hedgedoc-test--hedgedoc-handler
+    (org-hedgedoc-test-with-image-file "[[file:one.png]]\n[[file:two.png]]\n"
+      (let ((uploading (lambda (&rest _)
+                         ;; Delete two.png once one.png is being uploaded.
+                         (ignore-errors (delete-file "two.png")))))
+        (advice-add 'org-hedgedoc--multipart :before uploading)
+        (unwind-protect
+            (progn
+              (org-hedgedoc-publish)
+              (org-hedgedoc-test--wait-for-result))
+          (advice-remove 'org-hedgedoc--multipart uploading))))
+    (let ((result (car org-hedgedoc-test--results)))
+      (should (eq (car result) 'error))
+      (should (string-match-p "uploading .*two\\.png failed" (cdr result)))
+      (should (= 1 (length org-hedgedoc-test--results)))
+      (should-not (org-hedgedoc-test--last-post)))))
 
 (provide 'org-hedgedoc-integration-test)
 ;;; org-hedgedoc-integration-test.el ends here
