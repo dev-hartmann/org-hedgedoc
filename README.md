@@ -150,3 +150,9 @@ with `ORG_HEDGEDOC_LIVE_URL=https://hedgedoc.example.com make test-live`.
 
 `test.org` is a manual test document covering most Org constructs; publish it
 and check the result in HedgeDoc.
+
+## License
+
+Copyright (C) 2026 Ben Hartmann
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).
