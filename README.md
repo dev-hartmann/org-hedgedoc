@@ -11,6 +11,9 @@ URL is copied to the kill ring and opened in your browser.
 - Publishes the whole buffer, or just the subtree at point (`C-u`).
 - Uses the Org `#+TITLE` (or the subtree's heading) as the note title.
 - Uploads linked local images to HedgeDoc, so they show up in the note.
+- Remembers each note's URL in the Org file, so you can find and reopen it.
+- Sensible export defaults for HedgeDoc (no table of contents, no accidental
+  subscripts), which your file's `#+OPTIONS` can override.
 - No external tools: it uses Emacs's built-in `url.el`, not curl.
 - Clear errors for HTTP failures, timeouts and servers that don't allow
   anonymous notes.
@@ -85,8 +88,18 @@ Install `ox-gfm`, put `org-hedgedoc.el` on your `load-path`, and add:
 |----------------------------------|---------------------------------------------------|
 | `M-x org-hedgedoc-publish`       | Publish the whole buffer as a new note.           |
 | `C-u M-x org-hedgedoc-publish`   | Publish only the subtree at point.                |
+| `M-x org-hedgedoc-browse`        | Open the buffer's published note.                 |
+| `C-u M-x org-hedgedoc-browse`    | Open the published note of the subtree at point.  |
 
-The note title comes from:
+Bind them to keys if you use them often:
+
+```elisp
+(with-eval-after-load 'org
+  (define-key org-mode-map (kbd "C-c h p") #'org-hedgedoc-publish)
+  (define-key org-mode-map (kbd "C-c h o") #'org-hedgedoc-browse))
+```
+
+### Note title
 
 - **Whole buffer:** the `#+TITLE` keyword. Without one, HedgeDoc uses the first
   heading.
@@ -94,6 +107,33 @@ The note title comes from:
 
 The title is sent as YAML front matter (`title: "..."`), which HedgeDoc reads as
 the note title.
+
+### Saved note URL
+
+After publishing, the note's URL is written into the Org buffer:
+
+```org
+#+TITLE: Meeting notes
+#+HEDGEDOC_URL: https://hedgedoc.example.com/Xa8b0wRSTi2c6kMRPpVqEw
+
+* Agenda
+:PROPERTIES:
+:HEDGEDOC_URL: https://hedgedoc.example.com/q2L1c0QmT3uKt7fyz9u1Ew
+:END:
+```
+
+- Publishing the whole buffer sets the `#+HEDGEDOC_URL` keyword, added below the
+  other keywords at the top of the file.
+- Publishing a subtree sets that heading's `HEDGEDOC_URL` property.
+- The buffer is changed but not saved; save it as usual to keep the URL.
+- Neither the keyword nor the property appears in the published note.
+- `org-hedgedoc-browse` opens the saved note.
+
+HedgeDoc can't update notes, so publishing again creates a new note. The saved
+URL is replaced, and the message names the previous note, for example
+`Published to …/new-id (copied to kill ring); previous version: …/old-id`.
+
+Turn this off with `(setq org-hedgedoc-save-url nil)`.
 
 ### Images
 
@@ -116,13 +156,6 @@ is created, and the note links to the uploaded copies:
 
 Turn this off with `(setq org-hedgedoc-upload-images nil)`.
 
-Bind it to a key if you use it often:
-
-```elisp
-(with-eval-after-load 'org
-  (define-key org-mode-map (kbd "C-c h") #'org-hedgedoc-publish))
-```
-
 ## Configuration
 
 | Variable                          | Default                   | Meaning                                         |
@@ -131,24 +164,35 @@ Bind it to a key if you use it often:
 | `org-hedgedoc-open-after-publish` | `t`                       | Open the new note in a browser after publishing.|
 | `org-hedgedoc-timeout`            | `30`                      | Seconds to wait for each request; `nil` waits forever. |
 | `org-hedgedoc-upload-images`      | `t`                       | Upload linked local images.                     |
+| `org-hedgedoc-save-url`           | `t`                       | Save the note URL in the Org buffer.            |
+| `org-hedgedoc-export-options`     | `"toc:nil ^:{}"`          | Default export options (see below).             |
 
 ### Export options
 
-The Markdown comes from ox-gfm, so the usual Org export options apply. These are
-useful for HedgeDoc notes:
-
-```org
-#+OPTIONS: toc:nil ^:{} H:4
-```
+The Markdown comes from ox-gfm, so the usual Org export options apply.
+`org-hedgedoc-export-options` sets defaults for HedgeDoc, written like an
+`#+OPTIONS` line:
 
 - `toc:nil` leaves out the table of contents (HedgeDoc has its own `[TOC]`).
-- `^:{}` stops `snake_case` from turning into subscripts.
+- `^:{}` stops `snake_case` from turning into subscripts; `a_{b}` still works.
+
+Your file's `#+OPTIONS` lines, and a subtree's `EXPORT_OPTIONS` property, take
+precedence. For example, `#+OPTIONS: toc:t` brings the table of contents back
+for that file. To add more defaults, extend the string:
+
+```elisp
+(setq org-hedgedoc-export-options "toc:nil ^:{} H:4 todo:nil tags:nil")
+```
+
 - `H:4` exports four heading levels as headings instead of list items.
+- `todo:nil tags:nil` leave out TODO keywords and tags.
+
+Set it to `nil` to use Org's own defaults.
 
 ## Limitations
 
 - **Every publish creates a new note.** HedgeDoc 1.x has no API to update an
-  existing note.
+  existing note; the saved URL always points to the latest one.
 - **Only images are uploaded.** Links to other local files, such as PDFs,
   still point to a path on your disk.
 - **Every publish uploads its images again**, creating new copies on the

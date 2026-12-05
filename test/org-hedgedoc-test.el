@@ -319,12 +319,174 @@ Not an image: [[file:doc.org]]
       (should (eq (car result) 'error))
       (should (string-match-p "400" (cdr result))))))
 
-;;;; Command
+;;;; Export options
+
+(defun org-hedgedoc-test--export-string (content)
+  "Return the Markdown exported from Org CONTENT."
+  (org-hedgedoc-test-with-org content
+    (car (org-hedgedoc--export nil))))
+
+(defun org-hedgedoc-test--has-toc (markdown)
+  "Return non-nil if MARKDOWN starts with a table of contents."
+  (string-match-p "^- \\[Section\\](#" markdown))
+
+(defun org-hedgedoc-test--has-subscript (markdown)
+  "Return non-nil if MARKDOWN turned snake_case into a subscript."
+  (string-match-p "<sub>" markdown))
+
+(defconst org-hedgedoc-test--options-doc "* Section\nsnake_case_name\n"
+  "Org content for the export option tests.")
+
+(ert-deftest org-hedgedoc-test-export-options-default ()
+  (let ((md (org-hedgedoc-test--export-string org-hedgedoc-test--options-doc)))
+    (should-not (org-hedgedoc-test--has-toc md))
+    (should-not (org-hedgedoc-test--has-subscript md))
+    ;; Escaped Markdown, displayed as snake_case_name.
+    (should (string-match-p (regexp-quote "snake\\_case\\_name") md))))
+
+(ert-deftest org-hedgedoc-test-export-options-buffer-wins ()
+  (let ((md (org-hedgedoc-test--export-string
+             (concat "#+OPTIONS: toc:t ^:t\n" org-hedgedoc-test--options-doc))))
+    (should (org-hedgedoc-test--has-toc md))
+    (should (org-hedgedoc-test--has-subscript md))))
+
+(ert-deftest org-hedgedoc-test-export-options-subtree-property-wins ()
+  (org-hedgedoc-test-with-org
+      "* Section\n:PROPERTIES:\n:EXPORT_OPTIONS: ^:t\n:END:\nsnake_case_name\n"
+    (search-forward "snake")
+    (should (org-hedgedoc-test--has-subscript (car (org-hedgedoc--export t))))))
+
+(ert-deftest org-hedgedoc-test-export-options-nil-uses-org-defaults ()
+  (let* ((org-hedgedoc-export-options nil)
+         (md (org-hedgedoc-test--export-string org-hedgedoc-test--options-doc)))
+    (should (org-hedgedoc-test--has-toc md))
+    (should (org-hedgedoc-test--has-subscript md))))
+
+(ert-deftest org-hedgedoc-test-export-options-custom ()
+  (let* ((org-hedgedoc-export-options "toc:t")
+         (md (org-hedgedoc-test--export-string org-hedgedoc-test--options-doc)))
+    (should (org-hedgedoc-test--has-toc md))
+    ;; Options not in the string fall back to Org's defaults.
+    (should (org-hedgedoc-test--has-subscript md))))
+
+(ert-deftest org-hedgedoc-test-saved-url-not-exported ()
+  (let ((md (org-hedgedoc-test--export-string
+             "#+HEDGEDOC_URL: http://h/buffer-note
+* Section
+:PROPERTIES:
+:HEDGEDOC_URL: http://h/subtree-note
+:END:
+Body
+")))
+    (should (string-match-p "Body" md))
+    (should-not (string-match-p "http://h/" md))))
+
+;;;; Saved note URLs
+
+(ert-deftest org-hedgedoc-test-saved-url ()
+  (org-hedgedoc-test-with-org "* A\n"
+    (should-not (org-hedgedoc--saved-url nil)))
+  (org-hedgedoc-test-with-org "#+TITLE: T\n#+HEDGEDOC_URL: http://h/a  \n* A\n"
+    (should (equal (org-hedgedoc--saved-url nil) "http://h/a")))
+  (org-hedgedoc-test-with-org "#+hedgedoc_url: http://h/lower\n"
+    (should (equal (org-hedgedoc--saved-url nil) "http://h/lower")))
+  (org-hedgedoc-test-with-org "#+HEDGEDOC_URL:\n"
+    (should-not (org-hedgedoc--saved-url nil)))
+  (org-hedgedoc-test-with-org
+      "* A\n:PROPERTIES:\n:HEDGEDOC_URL: http://h/sub\n:END:\nbody\n* B\n"
+    (search-forward "body")
+    (should (equal (org-hedgedoc--saved-url t) "http://h/sub"))
+    (search-forward "* B")
+    (should-not (org-hedgedoc--saved-url t))))
+
+(defun org-hedgedoc-test--after-save (content &optional subtree-search)
+  "Return Org CONTENT after saving the URL http://h/new in it.
+With SUBTREE-SEARCH, save it on the subtree containing that text."
+  (org-hedgedoc-test-with-org content
+    (when subtree-search (search-forward subtree-search))
+    (org-hedgedoc--save-url "http://h/new" (and subtree-search t))
+    (buffer-string)))
+
+(ert-deftest org-hedgedoc-test-save-url-inserts-keyword ()
+  ;; No header: at the very top.
+  (should (equal (org-hedgedoc-test--after-save "* A\n")
+                 "#+HEDGEDOC_URL: http://h/new\n* A\n"))
+  ;; After the keyword block, before the first blank line.
+  (should (equal (org-hedgedoc-test--after-save
+                  "#+TITLE: T\n#+OPTIONS: toc:nil\n\nText\n")
+                 "#+TITLE: T\n#+OPTIONS: toc:nil\n#+HEDGEDOC_URL: http://h/new\n\nText\n"))
+  ;; After comments and a file-level property drawer.
+  (should (equal (org-hedgedoc-test--after-save
+                  "# -*- mode: org -*-\n:PROPERTIES:\n:ID: 1\n:END:\n#+TITLE: T\n* A\n")
+                 (concat "# -*- mode: org -*-\n:PROPERTIES:\n:ID: 1\n:END:\n"
+                         "#+TITLE: T\n#+HEDGEDOC_URL: http://h/new\n* A\n")))
+  ;; A header without a final newline.
+  (should (equal (org-hedgedoc-test--after-save "#+TITLE: T")
+                 "#+TITLE: T\n#+HEDGEDOC_URL: http://h/new\n"))
+  ;; A block is not a keyword.
+  (should (equal (org-hedgedoc-test--after-save "#+begin_src sh\necho\n#+end_src\n")
+                 "#+HEDGEDOC_URL: http://h/new\n#+begin_src sh\necho\n#+end_src\n")))
+
+(ert-deftest org-hedgedoc-test-save-url-replaces-keyword ()
+  (should (equal (org-hedgedoc-test--after-save
+                  "#+title: T\n#+hedgedoc_url: http://h/old  \n* A\n")
+                 "#+title: T\n#+hedgedoc_url: http://h/new  \n* A\n"))
+  (should (equal (org-hedgedoc-test--after-save "#+HEDGEDOC_URL:\n* A\n")
+                 "#+HEDGEDOC_URL:http://h/new\n* A\n")))
+
+(ert-deftest org-hedgedoc-test-save-url-ignores-narrowing ()
+  (org-hedgedoc-test-with-org "#+TITLE: T\n* A\nbody\n"
+    (search-forward "body")
+    (org-narrow-to-subtree)
+    (org-hedgedoc--save-url "http://h/new" nil)
+    (widen)
+    (should (equal (buffer-string)
+                   "#+TITLE: T\n#+HEDGEDOC_URL: http://h/new\n* A\nbody\n"))))
+
+(ert-deftest org-hedgedoc-test-save-url-subtree ()
+  (let ((saved (org-hedgedoc-test--after-save "* A\nbody\n* B\n" "body")))
+    (should (string-match-p
+             "\\`\\* A\n:PROPERTIES:\n:HEDGEDOC_URL: +http://h/new\n:END:\nbody\n\\* B\n\\'"
+             saved)))
+  ;; An existing property is replaced, not duplicated.
+  (let ((saved (org-hedgedoc-test--after-save
+                "* A\n:PROPERTIES:\n:HEDGEDOC_URL: http://h/old\n:END:\nbody\n" "body")))
+    (should (string-match-p "HEDGEDOC_URL: +http://h/new" saved))
+    (should-not (string-match-p "old" saved))))
+
+;;;; Commands
 
 (ert-deftest org-hedgedoc-test-publish-requires-org-mode ()
   (with-temp-buffer
     (fundamental-mode)
     (should-error (org-hedgedoc-publish) :type 'user-error)))
+
+(ert-deftest org-hedgedoc-test-browse ()
+  (let ((opened nil))
+    (cl-letf (((symbol-function 'browse-url)
+               (lambda (url &rest _) (setq opened url))))
+      (org-hedgedoc-test-with-org "* A\n"
+        (should-error (org-hedgedoc-browse) :type 'user-error)
+        (should-error (org-hedgedoc-browse '(4)) :type 'user-error))
+      (org-hedgedoc-test-with-org
+          "#+HEDGEDOC_URL: http://h/buffer\n* A\n:PROPERTIES:\n:HEDGEDOC_URL: http://h/sub\n:END:\nbody\n"
+        (org-hedgedoc-browse)
+        (should (equal opened "http://h/buffer"))
+        (search-forward "body")
+        (org-hedgedoc-browse '(4))
+        (should (equal opened "http://h/sub"))))))
+
+(ert-deftest org-hedgedoc-test-report-mentions-previous ()
+  (let ((kill-ring nil)
+        (org-hedgedoc-open-after-publish nil)
+        (shown nil))
+    (cl-letf (((symbol-function 'message)
+               (lambda (fmt &rest args) (setq shown (apply #'format fmt args)))))
+      (org-hedgedoc--report '(ok . "http://h/new") "http://h/old")
+      (should (equal shown (concat "Published to http://h/new (copied to kill ring)"
+                                   "; previous version: http://h/old")))
+      (org-hedgedoc--report '(ok . "http://h/new") nil)
+      (should (equal shown "Published to http://h/new (copied to kill ring)")))))
 
 (provide 'org-hedgedoc-test)
 ;;; org-hedgedoc-test.el ends here

@@ -106,5 +106,25 @@ Relative image links resolve against `default-directory'."
           (should (equal (car image) 200))
           (should (equal (cdr image) org-hedgedoc-test-png)))))))
 
+(ert-deftest org-hedgedoc-live-command-saves-url ()
+  (skip-unless org-hedgedoc-live-test--url)
+  (let ((org-hedgedoc-base-url org-hedgedoc-live-test--url)
+        (org-hedgedoc-open-after-publish nil)
+        (url-show-status nil)
+        (kill-ring nil)
+        (marker (org-hedgedoc-live-test--marker)))
+    (with-temp-buffer
+      (insert (format "#+TITLE: Saved %s\n* Section\n%s body\n" marker marker))
+      (org-mode)
+      (org-hedgedoc-publish)
+      (let ((deadline (+ (float-time) 30)))
+        (while (and (null kill-ring) (< (float-time) deadline))
+          (accept-process-output nil 0.1)))
+      (let ((saved (org-hedgedoc--saved-url nil)))
+        (should saved)
+        (should (equal saved (car kill-ring)))
+        (should (string-match-p (regexp-quote (concat marker " body"))
+                                (org-hedgedoc-live-test--download saved)))))))
+
 (provide 'org-hedgedoc-live-test)
 ;;; org-hedgedoc-live-test.el ends here

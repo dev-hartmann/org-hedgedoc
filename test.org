@@ -5,8 +5,16 @@ Manual test document for =org-hedgedoc-publish=.
 
 - =M-x org-hedgedoc-publish= publishes the whole file.  The HedgeDoc note
   title must be exactly: org-hedgedoc Test: Grüße, "Quotes" & \Backslash
-- =C-u M-x org-hedgedoc-publish= with point inside [[*Subtree Publish Target]]
+- =C-u M-x org-hedgedoc-publish= with point inside [[*Subtree Publish Target][Subtree Publish Target]]
   publishes only that subtree, titled "Subtree Publish Target".
+- After publishing the whole file, a =#+HEDGEDOC_URL:= line appears below
+  =#+AUTHOR=; after publishing the subtree, that heading gets a =HEDGEDOC_URL=
+  property.  Neither may show up in the note.  =M-x org-hedgedoc-browse= (with
+  =C-u= for the subtree) opens the saved note.  Publishing again replaces the
+  URL, and the message names the previous note.  Revert the buffer afterwards
+  to keep this file unchanged.
+- The default export options apply: the note has no table of contents, and
+  =snake_case_name= below shows underscores, not subscripts.
 
 * Text Formatting
 Plain paragraph with *bold*, /italic/, _underline_, +strikethrough+,

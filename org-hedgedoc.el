@@ -4,7 +4,7 @@
 
 ;; Author: Ben Hartmann
 ;; URL: https://github.com/dev-hartmann/org-hedgedoc
-;; Version: 0.4.0
+;; Version: 0.5.0
 ;; Package-Requires: ((emacs "27.2") (org "9.4") (ox-gfm "1.0"))
 ;; Keywords: outlines, hypermedia
 ;; SPDX-License-Identifier: GPL-3.0-or-later
@@ -72,6 +72,24 @@
   "When non-nil, upload linked local images to HedgeDoc.
 The note then links to the uploaded copies.  When nil, image links
 keep their local paths, which do not work in the published note."
+  :type 'boolean
+  :group 'org-hedgedoc)
+
+(defcustom org-hedgedoc-export-options "toc:nil ^:{}"
+  "Export options for HedgeDoc, used unless the Org file sets them itself.
+Written like an #+OPTIONS line.  The file's #+OPTIONS lines and a
+subtree's EXPORT_OPTIONS property take precedence.  The default
+leaves out the table of contents, since HedgeDoc has its own [TOC],
+and keeps snake_case from turning into subscripts.  Set to nil to
+use Org's defaults."
+  :type '(choice (string :tag "Options") (const :tag "Org defaults" nil))
+  :group 'org-hedgedoc)
+
+(defcustom org-hedgedoc-save-url t
+  "When non-nil, record the published note's URL in the Org buffer.
+Publishing the whole buffer sets the #+HEDGEDOC_URL keyword;
+publishing a subtree sets that heading's HEDGEDOC_URL property.
+The buffer is changed but not saved."
   :type 'boolean
   :group 'org-hedgedoc)
 
@@ -165,6 +183,15 @@ DESC and INFO are as in `org-md-link'."
 (org-export-define-derived-backend 'org-hedgedoc 'gfm
   :translate-alist '((link . org-hedgedoc--link)))
 
+(defun org-hedgedoc--export-defaults ()
+  "Return `org-hedgedoc-export-options' as an export property list.
+Passed to `org-export-as' as EXT-PLIST, which in-buffer settings
+override."
+  (and org-hedgedoc-export-options
+       (org-export--parse-option-keyword
+        org-hedgedoc-export-options
+        (org-export-get-backend 'org-hedgedoc))))
+
 (defun org-hedgedoc--export (subtreep)
   "Export the buffer (or, with SUBTREEP, the current subtree) for HedgeDoc.
 Return (MARKDOWN . IMAGES).  MARKDOWN starts with YAML front matter
@@ -178,7 +205,8 @@ MARKDOWN for the URL of the uploaded FILE."
             default-directory))
          (org-hedgedoc--placeholder-token (format "%08x" (random #xffffffff)))
          (title (org-hedgedoc--title subtreep))
-         (body (org-export-as 'org-hedgedoc subtreep)))
+         (body (org-export-as 'org-hedgedoc subtreep nil nil
+                              (org-hedgedoc--export-defaults))))
     (cons (if title
               (concat "---\ntitle: " (org-hedgedoc--yaml-string title)
                       "\n---\n\n" body)
@@ -359,12 +387,75 @@ image upload fails."
                               callback))
          (_ (funcall callback result)))))))
 
-(defun org-hedgedoc--report (result)
-  "Tell the user about RESULT, a value of `org-hedgedoc--parse-status'."
+;;;; Remembering published notes
+
+(defconst org-hedgedoc--url-keyword-regexp
+  "^[ \t]*#\\+HEDGEDOC_URL:[ \t]*\\(.*?\\)[ \t]*$"
+  "Regexp matching the #+HEDGEDOC_URL keyword; group 1 is the URL.")
+
+(defun org-hedgedoc--saved-url (subtreep)
+  "Return the note URL saved for the buffer, or nil.
+With SUBTREEP, return the one saved on the current heading instead."
+  (let ((url (if subtreep
+                 (org-entry-get nil "HEDGEDOC_URL")
+               (org-with-wide-buffer
+                (goto-char (point-min))
+                (let ((case-fold-search t))
+                  (and (re-search-forward org-hedgedoc--url-keyword-regexp nil t)
+                       (match-string-no-properties 1)))))))
+    (and url (not (string-empty-p url)) url)))
+
+(defun org-hedgedoc--skip-file-header ()
+  "Move point past the comments, keywords and property drawer at the top."
+  (goto-char (point-min))
+  (let ((case-fold-search t))
+    (while (cond
+            ((looking-at-p "[ \t]*:PROPERTIES:[ \t]*$")
+             (and (re-search-forward "^[ \t]*:END:[ \t]*$" nil t)
+                  (= 0 (forward-line 1))))
+            ((looking-at-p "[ \t]*\\(#\\+[^ \t\n:]+:\\|#\\([ \t]\\|$\\)\\)")
+             (= 0 (forward-line 1)))))
+    ;; The last header line may lack a newline.
+    (when (and (eobp) (not (bolp)))
+      (insert "\n"))))
+
+(defun org-hedgedoc--save-url (url subtreep)
+  "Record URL as the buffer's note, or with SUBTREEP as the current heading's."
+  (org-with-wide-buffer
+   (if subtreep
+       (org-entry-put nil "HEDGEDOC_URL" url)
+     (goto-char (point-min))
+     (let ((case-fold-search t))
+       (if (re-search-forward org-hedgedoc--url-keyword-regexp nil t)
+           (replace-match url t t nil 1)
+         (org-hedgedoc--skip-file-header)
+         (insert "#+HEDGEDOC_URL: " url "\n"))))))
+
+(defun org-hedgedoc--save-url-at (marker url subtreep)
+  "Record URL at MARKER, as `org-hedgedoc--save-url' does with SUBTREEP.
+Do nothing if MARKER's buffer is gone or read-only."
+  (let ((buffer (marker-buffer marker)))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (unless buffer-read-only
+          (save-restriction
+            (widen)
+            (save-excursion
+              (goto-char marker)
+              (org-hedgedoc--save-url url subtreep))))))))
+
+;;;; Commands
+
+(defun org-hedgedoc--report (result &optional previous)
+  "Tell the user about RESULT, a value of `org-hedgedoc--parse-status'.
+PREVIOUS is the URL of the note published before, if any."
   (pcase result
     (`(ok . ,note-url)
      (kill-new note-url)
-     (message "Published to %s (copied to kill ring)" note-url)
+     (message "Published to %s (copied to kill ring)%s" note-url
+              (if (and previous (not (equal previous note-url)))
+                  (format "; previous version: %s" previous)
+                ""))
      (when org-hedgedoc-open-after-publish
        (browse-url note-url)))
     (`(error . ,reason)
@@ -376,13 +467,41 @@ image upload fails."
 With prefix argument SUBTREEP, publish only the subtree at point,
 titled after its heading.  Linked local images are uploaded first
 \(see `org-hedgedoc-upload-images').  The new note's URL is copied to
-the kill ring and, if `org-hedgedoc-open-after-publish' is non-nil,
-opened."
+the kill ring, saved in the buffer (see `org-hedgedoc-save-url') and,
+if `org-hedgedoc-open-after-publish' is non-nil, opened.
+
+HedgeDoc cannot update notes, so publishing again creates a new note;
+the message names the previous one."
   (interactive "P")
   (unless (derived-mode-p 'org-mode)
     (user-error "Not in an Org-mode buffer"))
-  (message "Publishing to HedgeDoc...")
-  (org-hedgedoc--publish-1 (and subtreep t) #'org-hedgedoc--report))
+  (let* ((subtreep (and subtreep t))
+         (marker (save-excursion
+                   (when subtreep (org-back-to-heading t))
+                   (point-marker)))
+         (previous (org-hedgedoc--saved-url subtreep)))
+    (message "Publishing to HedgeDoc...")
+    (org-hedgedoc--publish-1
+     subtreep
+     (lambda (result)
+       (when (and org-hedgedoc-save-url (eq (car result) 'ok))
+         (org-hedgedoc--save-url-at marker (cdr result) subtreep))
+       (set-marker marker nil)
+       (org-hedgedoc--report result previous)))))
+
+;;;###autoload
+(defun org-hedgedoc-browse (&optional subtreep)
+  "Open the HedgeDoc note the current buffer was last published to.
+With prefix argument SUBTREEP, open the note of the subtree at point."
+  (interactive "P")
+  (unless (derived-mode-p 'org-mode)
+    (user-error "Not in an Org-mode buffer"))
+  (let ((url (org-hedgedoc--saved-url (and subtreep t))))
+    (unless url
+      (user-error (if subtreep
+                      "This heading has no HEDGEDOC_URL property yet"
+                    "This buffer has no #+HEDGEDOC_URL keyword yet")))
+    (browse-url url)))
 
 (provide 'org-hedgedoc)
 ;;; org-hedgedoc.el ends here
