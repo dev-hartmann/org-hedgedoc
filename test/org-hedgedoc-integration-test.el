@@ -98,8 +98,12 @@ Uploaded images get the links /uploads/image-0.png, /uploads/image-1.png, ..."
 (defvar org-hedgedoc-test--results nil
   "Results passed to `org-hedgedoc--report', newest first.")
 
-(defun org-hedgedoc-test--record (result)
-  "Advice for `org-hedgedoc--report' recording RESULT."
+(defvar org-hedgedoc-test--previous nil
+  "PREVIOUS arguments passed to `org-hedgedoc--report', newest first.")
+
+(defun org-hedgedoc-test--record (result &optional previous)
+  "Advice for `org-hedgedoc--report' recording RESULT and PREVIOUS."
+  (push previous org-hedgedoc-test--previous)
   (push result org-hedgedoc-test--results))
 
 (defun org-hedgedoc-test--wait-for-result (&optional seconds)
@@ -126,6 +130,7 @@ kill ring starts empty."
             (url-show-status nil)
             (kill-ring nil)
             (org-hedgedoc-test--upload-count 0)
+            (org-hedgedoc-test--previous nil)
             (org-hedgedoc-test--results nil))
        (advice-add 'org-hedgedoc--report :before #'org-hedgedoc-test--record)
        (unwind-protect (progn ,@body)
@@ -370,6 +375,112 @@ Again: [[./one.png]]
       (should (string-match-p "uploading .*two\\.png failed" (cdr result)))
       (should (= 1 (length org-hedgedoc-test--results)))
       (should-not (org-hedgedoc-test--last-post)))))
+
+;;;; Saved note URLs
+
+(defvar org-hedgedoc-test--note-count 0
+  "Number of notes the counting mock server has created.")
+
+(defun org-hedgedoc-test--counting-handler (request)
+  "Answer REQUEST like HedgeDoc, giving each new note its own URL."
+  (if (equal (plist-get request :method) "POST")
+      (org-hedgedoc-test--response
+       "302 Found"
+       `(("Location" . ,(format "/note-%d"
+                                (cl-incf org-hedgedoc-test--note-count)))))
+    (org-hedgedoc-test--response "200 OK" nil "note page")))
+
+(defun org-hedgedoc-test--publish-and-wait (&optional subtreep)
+  "Publish the current buffer (or with SUBTREEP the subtree) and wait.
+Return the result."
+  (setq org-hedgedoc-test--results nil)
+  (org-hedgedoc-publish subtreep)
+  (org-hedgedoc-test--wait-for-result))
+
+(ert-deftest org-hedgedoc-integration-save-url-buffer ()
+  (let ((org-hedgedoc-test--note-count 0))
+    (org-hedgedoc-test-with-server #'org-hedgedoc-test--counting-handler
+      (with-temp-buffer
+        (insert "#+TITLE: Doc\n\n* Section\nText\n")
+        (org-mode)
+        (set-buffer-modified-p nil)
+        (let ((first (cdr (org-hedgedoc-test--publish-and-wait))))
+          (should (equal first (concat org-hedgedoc-base-url "/note-1")))
+          (should (buffer-modified-p))
+          (should (equal (buffer-string)
+                         (format "#+TITLE: Doc\n#+HEDGEDOC_URL: %s\n\n* Section\nText\n"
+                                 first)))
+          (should-not (car org-hedgedoc-test--previous))
+          ;; Publishing again creates a new note, replaces the saved URL
+          ;; and names the previous note.
+          (let ((second (cdr (org-hedgedoc-test--publish-and-wait))))
+            (should (equal second (concat org-hedgedoc-base-url "/note-2")))
+            (should (equal (car org-hedgedoc-test--previous) first))
+            (should (equal (buffer-string)
+                           (format "#+TITLE: Doc\n#+HEDGEDOC_URL: %s\n\n* Section\nText\n"
+                                   second)))
+            ;; The saved URL is not part of the published note.
+            (should-not (string-match-p
+                         "note-1"
+                         (decode-coding-string
+                          (plist-get (org-hedgedoc-test--last-post) :body)
+                          'utf-8)))))))))
+
+(ert-deftest org-hedgedoc-integration-save-url-subtree ()
+  (let ((org-hedgedoc-test--note-count 0))
+    (org-hedgedoc-test-with-server #'org-hedgedoc-test--counting-handler
+      (with-temp-buffer
+        (insert "#+TITLE: Doc\n* First\nfirst body\n* Second\nsecond body\n")
+        (org-mode)
+        (goto-char (point-min))
+        (search-forward "second body")
+        (let ((url (cdr (org-hedgedoc-test--publish-and-wait '(4)))))
+          (should (equal url (concat org-hedgedoc-base-url "/note-1")))
+          (goto-char (point-min))
+          (search-forward "* Second")
+          (should (equal (org-entry-get nil "HEDGEDOC_URL") url))
+          (search-backward "* First")
+          (should-not (org-entry-get nil "HEDGEDOC_URL"))
+          (should-not (org-hedgedoc--saved-url nil)))))))
+
+(ert-deftest org-hedgedoc-integration-save-url-not-on-failure ()
+  (org-hedgedoc-test-with-server
+      (lambda (_) (org-hedgedoc-test--response "403 Forbidden"))
+    (with-temp-buffer
+      (insert "* Section\n")
+      (org-mode)
+      (set-buffer-modified-p nil)
+      (should (eq 'error (car (org-hedgedoc-test--publish-and-wait))))
+      (should-not (buffer-modified-p))
+      (should (equal (buffer-string) "* Section\n")))))
+
+(ert-deftest org-hedgedoc-integration-save-url-disabled ()
+  (org-hedgedoc-test-with-server #'org-hedgedoc-test--hedgedoc-handler
+    (with-temp-buffer
+      (insert "* Section\n")
+      (org-mode)
+      (set-buffer-modified-p nil)
+      (let ((org-hedgedoc-save-url nil))
+        (should (eq 'ok (car (org-hedgedoc-test--publish-and-wait)))))
+      (should-not (buffer-modified-p)))))
+
+(ert-deftest org-hedgedoc-integration-save-url-buffer-killed ()
+  (org-hedgedoc-test-with-server #'org-hedgedoc-test--hedgedoc-handler
+    (with-temp-buffer
+      (insert "* Section\n")
+      (org-mode)
+      (org-hedgedoc-publish))
+    ;; The buffer is gone before the response arrives.
+    (should (eq 'ok (car (org-hedgedoc-test--wait-for-result))))))
+
+(ert-deftest org-hedgedoc-integration-save-url-read-only ()
+  (org-hedgedoc-test-with-server #'org-hedgedoc-test--hedgedoc-handler
+    (with-temp-buffer
+      (insert "* Section\n")
+      (org-mode)
+      (setq buffer-read-only t)
+      (should (eq 'ok (car (org-hedgedoc-test--publish-and-wait))))
+      (should (equal (buffer-string) "* Section\n")))))
 
 (provide 'org-hedgedoc-integration-test)
 ;;; org-hedgedoc-integration-test.el ends here
