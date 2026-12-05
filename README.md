@@ -10,6 +10,7 @@ URL is copied to the kill ring and opened in your browser.
 
 - Publishes the whole buffer, or just the subtree at point (`C-u`).
 - Uses the Org `#+TITLE` (or the subtree's heading) as the note title.
+- Uploads linked local images to HedgeDoc, so they show up in the note.
 - No external tools: it uses Emacs's built-in `url.el`, not curl.
 - Clear errors for HTTP failures, timeouts and servers that don't allow
   anonymous notes.
@@ -94,6 +95,27 @@ The note title comes from:
 The title is sent as YAML front matter (`title: "..."`), which HedgeDoc reads as
 the note title.
 
+### Images
+
+Local images linked from the document are uploaded to HedgeDoc before the note
+is created, and the note links to the uploaded copies:
+
+```org
+[[file:diagram.png]]                  inline image
+[[./screenshots/login.png]]           relative paths work
+[[file:diagram.png][The diagram]]     a link to the image
+```
+
+- Supported types: PNG, JPEG, GIF, SVG, BMP, TIFF, WebP and AVIF (the server
+  may accept fewer).
+- Each file is uploaded once, even if it is linked several times.
+- Relative paths are resolved against the Org file's directory.
+- Images in `:noexport:` or commented-out sections are not uploaded.
+- Links to missing files, remote files and online images are left as they are.
+- If an upload fails, no note is created, and the error names the image.
+
+Turn this off with `(setq org-hedgedoc-upload-images nil)`.
+
 Bind it to a key if you use it often:
 
 ```elisp
@@ -107,7 +129,8 @@ Bind it to a key if you use it often:
 |-----------------------------------|---------------------------|-------------------------------------------------|
 | `org-hedgedoc-base-url`           | `"http://localhost:3000"` | Base URL of the HedgeDoc instance.              |
 | `org-hedgedoc-open-after-publish` | `t`                       | Open the new note in a browser after publishing.|
-| `org-hedgedoc-timeout`            | `30`                      | Seconds to wait for HedgeDoc; `nil` waits forever. |
+| `org-hedgedoc-timeout`            | `30`                      | Seconds to wait for each request; `nil` waits forever. |
+| `org-hedgedoc-upload-images`      | `t`                       | Upload linked local images.                     |
 
 ### Export options
 
@@ -126,8 +149,10 @@ useful for HedgeDoc notes:
 
 - **Every publish creates a new note.** HedgeDoc 1.x has no API to update an
   existing note.
-- **Local images are not uploaded.** Links like `[[file:image.png]]` point to a
-  path on your disk; use images that are already online.
+- **Only images are uploaded.** Links to other local files, such as PDFs,
+  still point to a path on your disk.
+- **Every publish uploads its images again**, creating new copies on the
+  server.
 - **Anonymous note creation must be allowed.** If the server requires a login,
   HedgeDoc redirects to its start page and org-hedgedoc reports
   "does the server allow anonymous notes?".
@@ -136,7 +161,12 @@ useful for HedgeDoc notes:
 
 ## How it works
 
-`org-hedgedoc-publish` POSTs the Markdown to `<base-url>/new` with
+First, each local image is POSTed to `<base-url>/uploadimage` as
+`multipart/form-data`; HedgeDoc answers with JSON like
+`{"link": "<base-url>/uploads/<id>.png"}`. During export, image links carry
+placeholders, which are then replaced with these links.
+
+Then `org-hedgedoc-publish` POSTs the Markdown to `<base-url>/new` with
 `Content-Type: text/markdown; charset=utf-8`. HedgeDoc answers with a
 `302 Found` to the new note. `url.el` follows the redirect, and its final
 address is the note URL. A redirect to the start page (`/`) means the note

@@ -115,6 +115,21 @@ Verse block,
 
 Text after a horizontal rule.
 
+* Images
+The two inline images below must both show the green "org-hedgedoc" badge,
+uploaded to HedgeDoc's =/uploads/=.  The file must be uploaded only once.
+
+#+CAPTION: Uploaded local image with a caption
+[[file:test/fixtures/org-hedgedoc.svg]]
+
+Same file, relative with =./=: [[./test/fixtures/org-hedgedoc.svg]]
+
+Link with a description: [[file:test/fixtures/org-hedgedoc.svg][the badge]]
+
+Missing file, left as is: [[file:test/fixtures/missing.png]]
+
+Online image, left as is: [[https://hedgedoc.org/images/hedgedoc_logo_horizontal.svg]]
+
 * Links
 - External: [[https://hedgedoc.org][HedgeDoc website]]
 - Bare URL: https://orgmode.org
